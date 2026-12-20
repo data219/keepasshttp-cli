@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keepasshttp-cli"
+version = "0.1.0"
+description = "Read credentials from a running KeePass instance via KeePassHTTP"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["cryptography>=43", "keyring>=25", "secretstorage>=3.3"]
+classifiers = ["Operating System :: POSIX :: Linux", "Programming Language :: Python :: 3"]
+
+[project.scripts]
+keepasshttp-cli = "keepasshttp_cli.cli:main"
+
+[project.urls]
+Repository = "https://github.com/data219/keepasshttp-cli"
+
+[tool.setuptools.packages.find]
+where = ["src"]
