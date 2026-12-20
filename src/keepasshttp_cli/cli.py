@@ -8,7 +8,13 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from urllib.parse import urlsplit
 
-from .client import ClientError, KeePassClient, LocalTransport, SelectionError, normalize_uuid
+from .client import (
+    ClientError,
+    KeePassClient,
+    LocalTransport,
+    SelectionError,
+    normalize_uuid,
+)
 from .storage import PairingStore
 
 
@@ -25,7 +31,9 @@ def valid_url(value: str) -> str:
             raise ValueError
         _ = url.port
     except ValueError:
-        raise argparse.ArgumentTypeError("Use an HTTP(S) URL without embedded credentials.") from None
+        raise argparse.ArgumentTypeError(
+            "Use an HTTP(S) URL without embedded credentials."
+        ) from None
     return value
 
 
@@ -47,24 +55,37 @@ def parser() -> argparse.ArgumentParser:
         release = "0.1.0"
     root.add_argument("--version", action="version", version=release)
     root.add_argument("--port", type=int, default=19455, help="Local KeePassHTTP port")
-    root.add_argument("--timeout", type=float, default=120, help="HTTP timeout in seconds")
-    root.add_argument("--profile", default="default", help="Pairing profile in Secret Service")
     root.add_argument(
-        "--no-trigger-unlock", action="store_true",
+        "--timeout", type=float, default=120, help="HTTP timeout in seconds"
+    )
+    root.add_argument(
+        "--profile", default="default", help="Pairing profile in Secret Service"
+    )
+    root.add_argument(
+        "--no-trigger-unlock",
+        action="store_true",
         help="Do not request unlock (KeePassHTTP's own unlock setting still applies)",
     )
     subs = root.add_subparsers(dest="command", required=True)
-    pair = subs.add_parser("associate", help="Pair once using KeePass's confirmation dialog")
-    pair.add_argument("--replace", action="store_true", help="Replace the stored local pairing")
+    pair = subs.add_parser(
+        "associate", help="Pair once using KeePass's confirmation dialog"
+    )
+    pair.add_argument(
+        "--replace", action="store_true", help="Replace the stored local pairing"
+    )
     subs.add_parser("status", help="Check the stored pairing")
-    find = subs.add_parser("find", help="Find matching entry UUIDs and metadata as JSON")
+    find = subs.add_parser(
+        "find", help="Find matching entry UUIDs and metadata as JSON"
+    )
     find.add_argument("url", type=valid_url)
     get = subs.add_parser("get", help="Read one field from an exact entry UUID")
     get.add_argument("url", type=valid_url)
     get.add_argument("--uuid", required=True, type=valid_uuid)
     get.add_argument("--field", choices=("password", "username"), default="password")
     get.add_argument("--json", action="store_true", help="Output a JSON string")
-    get.add_argument("--show", action="store_true", help="Allow output directly to a terminal")
+    get.add_argument(
+        "--show", action="store_true", help="Allow output directly to a terminal"
+    )
     return root
 
 
@@ -76,16 +97,24 @@ def main(argv: list[str] | None = None) -> int:
     if not math.isfinite(args.timeout) or not 0 < args.timeout <= 3600:
         arg_parser.error("Timeout must be positive and at most 3600 seconds.")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", args.profile):
-        arg_parser.error("Profile must contain 1–64 letters, digits, underscores or hyphens.")
+        arg_parser.error(
+            "Profile must contain 1–64 letters, digits, underscores or hyphens."
+        )
     if args.command == "get" and sys.stdout.isatty() and not args.show:
         arg_parser.error("Pipe the credential to a consumer or explicitly use --show.")
     try:
         store = PairingStore(args.profile, args.port)
-        client = KeePassClient(LocalTransport(args.port, args.timeout), not args.no_trigger_unlock)
+        client = KeePassClient(
+            LocalTransport(args.port, args.timeout), not args.no_trigger_unlock
+        )
         if args.command == "associate":
             if not args.replace and store.load() is not None:
-                raise ClientError("Pairing already exists. Use status or associate --replace.")
-            print("Confirm the new association in KeePass.", file=sys.stderr, flush=True)
+                raise ClientError(
+                    "Pairing already exists. Use status or associate --replace."
+                )
+            print(
+                "Confirm the new association in KeePass.", file=sys.stderr, flush=True
+            )
             store.save(client.associate())
             print("Pairing saved in Secret Service.", file=sys.stderr)
             return 0

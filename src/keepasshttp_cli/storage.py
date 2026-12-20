@@ -19,8 +19,11 @@ class PairingStore:
     def load(self) -> Association | None:
         try:
             value = self.backend.get_password(SERVICE, self.account)
-        except Exception:
-            raise ClientError("Desktop Secret Service is unavailable or locked.") from None
+        # Backend-specific exceptions can include sensitive details.
+        except Exception:  # noqa: BLE001
+            raise ClientError(
+                "Desktop Secret Service is unavailable or locked."
+            ) from None
         if value is None:
             return None
         try:
@@ -33,15 +36,22 @@ class PairingStore:
                 raise ValueError
             return Association(identifier, decode(data["key"], 32), database_hash)
         except (KeyError, ValueError, TypeError, ClientError):
-            raise ClientError("Stored pairing is invalid. Pair again with --replace.") from None
+            raise ClientError(
+                "Stored pairing is invalid. Pair again with --replace."
+            ) from None
 
     def save(self, association: Association) -> None:
-        data = json.dumps({
-            "id": association.identifier,
-            "key": encode(association.key),
-            "hash": association.database_hash,
-        })
+        data = json.dumps(
+            {
+                "id": association.identifier,
+                "key": encode(association.key),
+                "hash": association.database_hash,
+            }
+        )
         try:
             self.backend.set_password(SERVICE, self.account, data)
-        except Exception:
-            raise ClientError("Could not save pairing in the desktop Secret Service.") from None
+        # Backend-specific exceptions can include sensitive details.
+        except Exception:  # noqa: BLE001
+            raise ClientError(
+                "Could not save pairing in the desktop Secret Service."
+            ) from None

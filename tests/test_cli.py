@@ -66,8 +66,10 @@ class CliTests(unittest.TestCase):
         self.store.save.assert_not_called()
 
     def test_terminal_output_requires_explicit_opt_in(self):
-        with patch.object(self.output, "isatty", return_value=True):
-            with self.assertRaises(SystemExit) as error:
-                self.invoke("get", self.URL, "--uuid", self.UUID)
+        with (
+            patch.object(self.output, "isatty", return_value=True),
+            self.assertRaises(SystemExit) as error,
+        ):
+            self.invoke("get", self.URL, "--uuid", self.UUID)
         self.assertEqual(error.exception.code, 2)
         self.client.get.assert_not_called()

@@ -1,7 +1,6 @@
 """The legacy KeePassHTTP 1.8 protocol over a local HTTP connection."""
 
 import base64
-import binascii
 import hmac
 import http.client
 import json
@@ -29,12 +28,12 @@ def encode(data: bytes) -> str:
 def decode(value: str, length: int | None = None) -> bytes:
     try:
         if not isinstance(value, str):
-            raise ValueError
+            raise TypeError
         data = base64.b64decode(value, validate=True)
         if length is not None and len(data) != length:
             raise ValueError
         return data
-    except (ValueError, binascii.Error):
+    except (ValueError, TypeError):
         raise ClientError("Invalid KeePassHTTP cryptographic data.") from None
 
 
@@ -161,12 +160,19 @@ class KeePassClient:
             request["SortSelection"] = "false"
 
         response = self.transport(request)
-        if response.get("RequestType") != operation or response.get("Success") is not True:
-            raise ClientError("KeePassHTTP declined the request. Check KeePass and the pairing.")
+        if (
+            response.get("RequestType") != operation
+            or response.get("Success") is not True
+        ):
+            raise ClientError(
+                "KeePassHTTP declined the request. Check KeePass and the pairing."
+            )
         response_nonce = required_string(response, "Nonce")
         response_cipher = CipherContext(key, response_nonce)
         verifier = response_cipher.decrypt(required_string(response, "Verifier"))
-        if not hmac.compare_digest(verifier.encode("utf-8"), response_nonce.encode("utf-8")):
+        if not hmac.compare_digest(
+            verifier.encode("utf-8"), response_nonce.encode("utf-8")
+        ):
             raise ClientError("KeePassHTTP response verifier did not match.")
         identifier = required_string(response, "Id")
         database_hash = required_string(response, "Hash")
@@ -174,7 +180,9 @@ class KeePassClient:
             identifier != association.identifier
             or database_hash != association.database_hash
         ):
-            raise ClientError("KeePassHTTP responded with a different pairing or database.")
+            raise ClientError(
+                "KeePassHTTP responded with a different pairing or database."
+            )
         return response, response_cipher
 
     def associate(self) -> Association:
@@ -190,7 +198,9 @@ class KeePassClient:
         return version
 
     def _entries(self, association: Association, url: str):
-        response, cipher = self._exchange("get-logins", association.key, association, url)
+        response, cipher = self._exchange(
+            "get-logins", association.key, association, url
+        )
         entries = response.get("Entries")
         count = response.get("Count")
         # Legacy KeePassHTTP returns an empty list and a null count for no matches.
@@ -215,7 +225,9 @@ class KeePassClient:
             for uuid, entry, cipher in self._entries(association, url)
         ]
 
-    def get(self, association: Association, url: str, uuid: str, field_name: str) -> str:
+    def get(
+        self, association: Association, url: str, uuid: str, field_name: str
+    ) -> str:
         expected_uuid = normalize_uuid(uuid)
         matches = [
             (entry, cipher)

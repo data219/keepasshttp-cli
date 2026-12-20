@@ -40,9 +40,8 @@ class FakeKeePass:
         request_cipher = CipherContext(key, request["Nonce"])
         if request_cipher.decrypt(request["Verifier"]) != request["Nonce"]:
             raise AssertionError("Invalid request verifier")
-        if "Url" in request:
-            if request_cipher.decrypt(request["Url"]) != URL:
-                raise AssertionError("Unexpected search URL")
+        if "Url" in request and request_cipher.decrypt(request["Url"]) != URL:
+            raise AssertionError("Unexpected search URL")
         cipher = CipherContext(key, NONCE)
         response = {
             "RequestType": request["RequestType"],
@@ -97,9 +96,15 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(self.peer.last_request["TriggerUnlock"], "false")
 
     def test_exact_uuid_preserves_value(self):
-        self.assertEqual(self.client.get(ASSOCIATION, URL, UUID_ONE, "password"), PASSWORD)
-        self.assertEqual(self.client.get(ASSOCIATION, URL, UUID_TWO, "password"), "other")
-        self.assertEqual(self.client.get(ASSOCIATION, URL, UUID_ONE, "username"), "user")
+        self.assertEqual(
+            self.client.get(ASSOCIATION, URL, UUID_ONE, "password"), PASSWORD
+        )
+        self.assertEqual(
+            self.client.get(ASSOCIATION, URL, UUID_TWO, "password"), "other"
+        )
+        self.assertEqual(
+            self.client.get(ASSOCIATION, URL, UUID_ONE, "username"), "user"
+        )
 
     def test_empty_password_is_supported(self):
         self.peer.entries = [(UUID_ONE, "")]
@@ -148,7 +153,9 @@ class HttpTests(unittest.TestCase):
                 pass
 
             def do_POST(self):
-                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                request = json.loads(
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                )
                 self.server.received = (self.headers["Host"], request)
                 self.send_response(self.server.code)
                 if self.server.code == 302:

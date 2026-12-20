@@ -32,6 +32,8 @@ class PairingTests(unittest.TestCase):
 
     @patch("keepasshttp_cli.storage.Keyring")
     def test_keyring_error_does_not_expose_details(self, backend_class):
-        backend_class.return_value.get_password.side_effect = RuntimeError("sensitive data")
+        backend_class.return_value.get_password.side_effect = RuntimeError(
+            "sensitive data"
+        )
         with self.assertRaisesRegex(ClientError, "Secret Service is unavailable"):
             PairingStore("profile", 19455).load()
