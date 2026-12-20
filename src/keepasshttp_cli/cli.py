@@ -52,7 +52,7 @@ def parser() -> argparse.ArgumentParser:
     try:
         release = version("keepasshttp-cli")
     except PackageNotFoundError:
-        release = "0.1.0"
+        release = "0.2.0"
     root.add_argument("--version", action="version", version=release)
     root.add_argument("--port", type=int, default=19455, help="Local KeePassHTTP port")
     root.add_argument(
@@ -65,6 +65,11 @@ def parser() -> argparse.ArgumentParser:
         "--no-trigger-unlock",
         action="store_true",
         help="Do not request unlock (KeePassHTTP's own unlock setting still applies)",
+    )
+    root.add_argument(
+        "--legacy",
+        action="store_true",
+        help="Allow the older KeePassHTTP protocol without mandatory HMAC verification",
     )
     subs = root.add_subparsers(dest="command", required=True)
     pair = subs.add_parser(
@@ -79,7 +84,12 @@ def parser() -> argparse.ArgumentParser:
     )
     find.add_argument("url", type=valid_url)
     get = subs.add_parser("get", help="Read one field from an exact entry UUID")
-    get.add_argument("url", type=valid_url)
+    get.add_argument(
+        "url",
+        nargs="?",
+        type=valid_url,
+        help="Optional URL scope (required with --legacy)",
+    )
     get.add_argument("--uuid", required=True, type=valid_uuid)
     get.add_argument("--field", choices=("password", "username"), default="password")
     get.add_argument("--json", action="store_true", help="Output a JSON string")
@@ -100,12 +110,19 @@ def main(argv: list[str] | None = None) -> int:
         arg_parser.error(
             "Profile must contain 1–64 letters, digits, underscores or hyphens."
         )
-    if args.command == "get" and sys.stdout.isatty() and not args.show:
-        arg_parser.error("Pipe the credential to a consumer or explicitly use --show.")
+    if args.command == "get":
+        if args.legacy and args.url is None:
+            arg_parser.error("A URL is required with --legacy.")
+        if sys.stdout.isatty() and not args.show:
+            arg_parser.error(
+                "Pipe the credential to a consumer or explicitly use --show."
+            )
     try:
         store = PairingStore(args.profile, args.port)
         client = KeePassClient(
-            LocalTransport(args.port, args.timeout), not args.no_trigger_unlock
+            LocalTransport(args.port, args.timeout),
+            not args.no_trigger_unlock,
+            legacy=args.legacy,
         )
         if args.command == "associate":
             if not args.replace and store.load() is not None:

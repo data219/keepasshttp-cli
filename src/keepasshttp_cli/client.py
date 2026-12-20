@@ -1,4 +1,4 @@
-"""The legacy KeePassHTTP 1.8 protocol over a local HTTP connection."""
+"""KeePassHTTP protocol over a local HTTP connection."""
 
 import base64
 import hmac
@@ -35,6 +35,11 @@ def decode(value: str, length: int | None = None) -> bytes:
         return data
     except (ValueError, TypeError):
         raise ClientError("Invalid KeePassHTTP cryptographic data.") from None
+
+
+def verifier_hmac(key: bytes, nonce: str, verifier: str) -> bytes:
+    # KeePassHTTP 2.3 authenticates only the IV and verifier ciphertext.
+    return hmac.digest(key, decode(nonce, 16) + decode(verifier), "sha256")
 
 
 @dataclass(frozen=True)
@@ -132,9 +137,10 @@ class LocalTransport:
 
 
 class KeePassClient:
-    def __init__(self, transport, trigger_unlock: bool = True):
+    def __init__(self, transport, trigger_unlock: bool = True, *, legacy: bool = False):
         self.transport = transport
         self.trigger_unlock = trigger_unlock
+        self.legacy = legacy
 
     def _exchange(
         self,
@@ -142,6 +148,7 @@ class KeePassClient:
         key: bytes,
         association: Association | None = None,
         url: str | None = None,
+        uuid: str | None = None,
     ) -> tuple[dict, CipherContext]:
         nonce = encode(secrets.token_bytes(16))
         cipher = CipherContext(key, nonce)
@@ -151,6 +158,8 @@ class KeePassClient:
             "Nonce": nonce,
             "Verifier": cipher.encrypt(nonce),
         }
+        if not self.legacy:
+            request["Hmac"] = encode(verifier_hmac(key, nonce, request["Verifier"]))
         if association is None:
             request["Key"] = encode(key)
         else:
@@ -158,6 +167,8 @@ class KeePassClient:
         if url is not None:
             request["Url"] = cipher.encrypt(url)
             request["SortSelection"] = "false"
+        if uuid is not None:
+            request["Uuid"] = cipher.encrypt(uuid)
 
         response = self.transport(request)
         if (
@@ -168,8 +179,18 @@ class KeePassClient:
                 "KeePassHTTP declined the request. Check KeePass and the pairing."
             )
         response_nonce = required_string(response, "Nonce")
+        response_verifier = required_string(response, "Verifier")
+        if not self.legacy or "Hmac" in response:
+            if "Hmac" not in response:
+                raise ClientError(
+                    "KeePassHTTP response has no HMAC. Use --legacy only for an older plugin."
+                )
+            received_hmac = decode(required_string(response, "Hmac"), 32)
+            expected_hmac = verifier_hmac(key, response_nonce, response_verifier)
+            if not hmac.compare_digest(received_hmac, expected_hmac):
+                raise ClientError("KeePassHTTP response HMAC did not match.")
         response_cipher = CipherContext(key, response_nonce)
-        verifier = response_cipher.decrypt(required_string(response, "Verifier"))
+        verifier = response_cipher.decrypt(response_verifier)
         if not hmac.compare_digest(
             verifier.encode("utf-8"), response_nonce.encode("utf-8")
         ):
@@ -197,10 +218,21 @@ class KeePassClient:
             raise ClientError("Invalid KeePassHTTP version.")
         return version
 
-    def _entries(self, association: Association, url: str):
-        response, cipher = self._exchange(
-            "get-logins", association.key, association, url
-        )
+    def _entries(
+        self, association: Association, url: str | None, uuid: str | None = None
+    ):
+        if url is None:
+            if self.legacy:
+                raise ClientError(
+                    "Direct UUID lookup requires KeePassHTTP 2.2 or newer."
+                )
+            response, cipher = self._exchange(
+                "get-login-by-uuid", association.key, association, uuid=uuid
+            )
+        else:
+            response, cipher = self._exchange(
+                "get-logins", association.key, association, url=url
+            )
         entries = response.get("Entries")
         count = response.get("Count")
         # Legacy KeePassHTTP returns an empty list and a null count for no matches.
@@ -226,16 +258,17 @@ class KeePassClient:
         ]
 
     def get(
-        self, association: Association, url: str, uuid: str, field_name: str
+        self, association: Association, url: str | None, uuid: str, field_name: str
     ) -> str:
         expected_uuid = normalize_uuid(uuid)
+        entries = list(self._entries(association, url, expected_uuid))
         matches = [
             (entry, cipher)
-            for entry_uuid, entry, cipher in self._entries(association, url)
+            for entry_uuid, entry, cipher in entries
             if entry_uuid == expected_uuid
         ]
-        if len(matches) != 1:
-            raise SelectionError("Requested UUID is absent or ambiguous for this URL.")
+        if len(matches) != 1 or (url is None and len(entries) != 1):
+            raise SelectionError("Requested UUID is absent or ambiguous.")
         entry, cipher = matches[0]
         field = {"password": "Password", "username": "Login"}[field_name]
         return cipher.decrypt(required_string(entry, field))

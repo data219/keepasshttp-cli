@@ -1,3 +1,4 @@
+import hmac
 import http.server
 import json
 import os
@@ -15,6 +16,7 @@ from keepasshttp_cli.client import (
     SelectionError,
     decode,
     encode,
+    verifier_hmac,
 )
 
 KEY = bytes(range(32))
@@ -29,7 +31,8 @@ PASSWORD = "  päss\nword  "
 class FakeKeePass:
     """A deterministic protocol peer, using synthetic data only."""
 
-    def __init__(self):
+    def __init__(self, legacy=False):
+        self.legacy = legacy
         self.entries = [(UUID_ONE, PASSWORD), (UUID_TWO, "other")]
         self.adjust = {}
         self.last_request = None
@@ -38,6 +41,12 @@ class FakeKeePass:
         self.last_request = request
         key = decode(request["Key"], 32) if "Key" in request else KEY
         request_cipher = CipherContext(key, request["Nonce"])
+        if not self.legacy:
+            expected = hmac.digest(
+                key, decode(request["Nonce"]) + decode(request["Verifier"]), "sha256"
+            )
+            if decode(request["Hmac"]) != expected:
+                raise AssertionError("Invalid request HMAC")
         if request_cipher.decrypt(request["Verifier"]) != request["Nonce"]:
             raise AssertionError("Invalid request verifier")
         if "Url" in request and request_cipher.decrypt(request["Url"]) != URL:
@@ -48,11 +57,23 @@ class FakeKeePass:
             "Success": True,
             "Id": ASSOCIATION.identifier,
             "Hash": ASSOCIATION.database_hash,
-            "Version": "1.8.4.2",
+            "Version": "1.8.4.2" if self.legacy else "2.3.1.0",
             "Nonce": NONCE,
             "Verifier": cipher.encrypt(NONCE),
         }
-        if request["RequestType"] == "get-logins":
+        if not self.legacy:
+            response["Hmac"] = encode(
+                hmac.digest(key, decode(NONCE) + decode(response["Verifier"]), "sha256")
+            )
+        if request["RequestType"] in ("get-logins", "get-login-by-uuid"):
+            entries = self.entries
+            if request["RequestType"] == "get-login-by-uuid":
+                if "Url" in request:
+                    raise AssertionError("Unexpected URL on direct lookup")
+                target = request_cipher.decrypt(request["Uuid"])
+                entries = [
+                    (uuid, password) for uuid, password in entries if uuid == target
+                ]
             response["Entries"] = [
                 {
                     "Uuid": cipher.encrypt(uuid),
@@ -60,9 +81,10 @@ class FakeKeePass:
                     "Login": cipher.encrypt("user"),
                     "Password": cipher.encrypt(password),
                 }
-                for uuid, password in self.entries
+                for uuid, password in entries
             ]
-            response["Count"] = len(self.entries) if self.entries else None
+            if entries or self.legacy:
+                response["Count"] = len(entries) if entries else None
         response.update(self.adjust)
         return response
 
@@ -77,6 +99,10 @@ class ProtocolTests(unittest.TestCase):
         expected = "H6M9GxA38yLaLBe0hYojtYYRCguVlx+TvvE4wFAXbjk="
         self.assertEqual(cipher.encrypt(NONCE), expected)
         self.assertEqual(cipher.decrypt(expected), NONCE)
+        self.assertEqual(
+            verifier_hmac(KEY, NONCE, expected).hex(),
+            "5f8eab67dee666ad7f95adf2ec5a59ad019e699cda4073e80f156b468a109f3e",
+        )
 
     def test_association_uses_random_key_not_existing_id(self):
         first = self.client.associate()
@@ -87,13 +113,52 @@ class ProtocolTests(unittest.TestCase):
         self.assertNotIn("Id", self.peer.last_request)
 
     def test_status(self):
-        self.assertEqual(self.client.status(ASSOCIATION), "1.8.4.2")
+        self.assertEqual(self.client.status(ASSOCIATION), "2.3.1.0")
         self.assertNotIn("Key", self.peer.last_request)
         self.assertEqual(self.peer.last_request["TriggerUnlock"], "true")
 
     def test_trigger_unlock_can_be_disabled(self):
         KeePassClient(self.peer, False).status(ASSOCIATION)
         self.assertEqual(self.peer.last_request["TriggerUnlock"], "false")
+
+    def test_legacy_requires_explicit_opt_in(self):
+        peer = FakeKeePass(legacy=True)
+        with self.assertRaisesRegex(ClientError, "no HMAC"):
+            KeePassClient(peer).status(ASSOCIATION)
+        client = KeePassClient(peer, legacy=True)
+        self.assertEqual(client.status(ASSOCIATION), "1.8.4.2")
+        self.assertNotIn("Hmac", peer.last_request)
+        self.assertEqual(client.get(ASSOCIATION, URL, UUID_ONE, "password"), PASSWORD)
+        with self.assertRaises(ClientError):
+            client.get(ASSOCIATION, None, UUID_ONE, "password")
+
+    def test_direct_uuid_lookup(self):
+        self.assertEqual(
+            self.client.get(ASSOCIATION, None, UUID_ONE, "password"), PASSWORD
+        )
+        self.assertEqual(self.peer.last_request["RequestType"], "get-login-by-uuid")
+        self.assertIn("Uuid", self.peer.last_request)
+        with self.assertRaises(SelectionError):
+            self.client.get(ASSOCIATION, None, UUID(int=3).hex, "password")
+        self.peer.entries.append((UUID_ONE, "duplicate"))
+        with self.assertRaises(SelectionError):
+            self.client.get(ASSOCIATION, None, UUID_ONE, "password")
+
+    def test_hmac_checked_before_decryption(self):
+        self.peer.adjust = {"Hmac": encode(bytes(32))}
+        verifier = CipherContext(KEY, NONCE).encrypt(NONCE)
+        response = self.peer(
+            {
+                "RequestType": "test-associate",
+                "Nonce": NONCE,
+                "Verifier": verifier,
+                "Hmac": encode(verifier_hmac(KEY, NONCE, verifier)),
+            }
+        )
+        with patch.object(CipherContext, "decrypt") as decrypt:
+            with self.assertRaisesRegex(ClientError, "HMAC did not match"):
+                KeePassClient(lambda _: response).status(ASSOCIATION)
+            decrypt.assert_not_called()
 
     def test_exact_uuid_preserves_value(self):
         self.assertEqual(
@@ -134,6 +199,8 @@ class ProtocolTests(unittest.TestCase):
             {"RequestType": "set-login"},
             {"Id": "foreign"},
             {"Hash": "foreign"},
+            {"Hmac": ""},
+            {"Hmac": encode(bytes(32))},
             {"Nonce": "invalid"},
             {"Verifier": "invalid"},
             {"Verifier": CipherContext(KEY, NONCE).encrypt("wrong")},

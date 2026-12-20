@@ -39,6 +39,19 @@ class CliTests(unittest.TestCase):
             self.association, self.URL, self.UUID, "password"
         )
 
+    def test_direct_uuid_without_url(self):
+        self.client.get.return_value = "dummy"
+        self.assertEqual(self.invoke("get", "--uuid", self.UUID), 0)
+        self.client.get.assert_called_once_with(
+            self.association, None, self.UUID, "password"
+        )
+
+    def test_legacy_direct_uuid_rejected(self):
+        with self.assertRaises(SystemExit) as error:
+            self.invoke("--legacy", "get", "--uuid", self.UUID)
+        self.assertEqual(error.exception.code, 2)
+        self.client.get.assert_not_called()
+
     def test_json_output(self):
         self.client.get.return_value = " a\nß "
         self.assertEqual(self.invoke("get", self.URL, "--uuid", self.UUID, "--json"), 0)
