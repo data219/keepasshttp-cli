@@ -1,4 +1,5 @@
 import io
+import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
@@ -45,6 +46,31 @@ class CliTests(unittest.TestCase):
         self.client.get.assert_called_once_with(
             self.association, None, self.UUID, "password"
         )
+
+    def test_find_by_title_without_url(self):
+        matches = [{"uuid": self.UUID, "title": "Gmail – msmtp", "username": "user"}]
+        self.client.find.return_value = matches
+        self.assertEqual(self.invoke("find", "--title", "Gmail – msmtp"), 0)
+        self.assertEqual(json.loads(self.output_bytes.getvalue()), matches)
+        self.client.find.assert_called_once_with(
+            self.association, None, title="Gmail – msmtp"
+        )
+
+    def test_find_by_url(self):
+        self.client.find.return_value = []
+        self.assertEqual(self.invoke("find", self.URL), 0)
+        self.client.find.assert_called_once_with(self.association, self.URL, title=None)
+
+    def test_find_rejects_missing_or_ambiguous_search(self):
+        for args in (
+            ("find",),
+            ("find", self.URL, "--title", "Entry"),
+            ("find", "--title", "  "),
+        ):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as error:
+                self.invoke(*args)
+            self.assertEqual(error.exception.code, 2)
+        self.client.find.assert_not_called()
 
     def test_legacy_direct_uuid_rejected(self):
         with self.assertRaises(SystemExit) as error:

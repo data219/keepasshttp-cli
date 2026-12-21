@@ -149,17 +149,19 @@ class KeePassClient:
         association: Association | None = None,
         url: str | None = None,
         uuid: str | None = None,
+        title: str | None = None,
     ) -> tuple[dict, CipherContext]:
         nonce = encode(secrets.token_bytes(16))
         cipher = CipherContext(key, nonce)
-        request = {
+        verifier = cipher.encrypt(nonce)
+        request: dict[str, str | list[str]] = {
             "RequestType": operation,
             "TriggerUnlock": "true" if self.trigger_unlock else "false",
             "Nonce": nonce,
-            "Verifier": cipher.encrypt(nonce),
+            "Verifier": verifier,
         }
         if not self.legacy:
-            request["Hmac"] = encode(verifier_hmac(key, nonce, request["Verifier"]))
+            request["Hmac"] = encode(verifier_hmac(key, nonce, verifier))
         if association is None:
             request["Key"] = encode(key)
         else:
@@ -169,6 +171,8 @@ class KeePassClient:
             request["SortSelection"] = "false"
         if uuid is not None:
             request["Uuid"] = cipher.encrypt(uuid)
+        if title is not None:
+            request["Names"] = [cipher.encrypt(title)]
 
         response = self.transport(request)
         if (
@@ -219,9 +223,18 @@ class KeePassClient:
         return version
 
     def _entries(
-        self, association: Association, url: str | None, uuid: str | None = None
+        self,
+        association: Association,
+        url: str | None,
+        uuid: str | None = None,
+        *,
+        title: str | None = None,
     ):
-        if url is None:
+        if title is not None:
+            response, cipher = self._exchange(
+                "get-logins-by-names", association.key, association, title=title
+            )
+        elif url is None:
             if self.legacy:
                 raise ClientError(
                     "Direct UUID lookup requires KeePassHTTP 2.2 or newer."
@@ -247,14 +260,24 @@ class KeePassClient:
             uuid = normalize_uuid(cipher.decrypt(required_string(entry, "Uuid")))
             yield uuid, entry, cipher
 
-    def find(self, association: Association, url: str) -> list[dict]:
+    def find(
+        self,
+        association: Association,
+        url: str | None = None,
+        *,
+        title: str | None = None,
+    ) -> list[dict]:
+        if (url is None) == (title is None) or (
+            title is not None and not title.strip()
+        ):
+            raise ClientError("Specify exactly one URL or non-empty entry title.")
         return [
             {
                 "uuid": uuid,
                 "title": cipher.decrypt(required_string(entry, "Name")),
                 "username": cipher.decrypt(required_string(entry, "Login")),
             }
-            for uuid, entry, cipher in self._entries(association, url)
+            for uuid, entry, cipher in self._entries(association, url, title=title)
         ]
 
     def get(

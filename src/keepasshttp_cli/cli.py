@@ -44,6 +44,12 @@ def valid_uuid(value: str) -> str:
         raise argparse.ArgumentTypeError(str(error)) from None
 
 
+def valid_title(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("Provide a non-empty entry title.")
+    return value
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(
         prog="keepasshttp-cli",
@@ -82,7 +88,9 @@ def parser() -> argparse.ArgumentParser:
     find = subs.add_parser(
         "find", help="Find matching entry UUIDs and metadata as JSON"
     )
-    find.add_argument("url", type=valid_url)
+    search = find.add_mutually_exclusive_group(required=True)
+    search.add_argument("url", nargs="?", type=valid_url, help="Saved entry URL")
+    search.add_argument("--title", type=valid_title, help="Exact entry title")
     get = subs.add_parser("get", help="Read one field from an exact entry UUID")
     get.add_argument(
         "url",
@@ -141,7 +149,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             print(f"Paired with KeePassHTTP {client.status(association)}.")
         elif args.command == "find":
-            print(json.dumps(client.find(association, args.url), ensure_ascii=True))
+            print(
+                json.dumps(
+                    client.find(association, args.url, title=args.title),
+                    ensure_ascii=True,
+                )
+            )
         elif args.command == "get":
             value = client.get(association, args.url, args.uuid, args.field)
             if args.json:

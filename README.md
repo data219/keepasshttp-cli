@@ -34,13 +34,16 @@ the KeePass database. The client stores the association key, connection ID,
 and database identifier in the desktop Secret Service. If the database identifier
 changes or the KeePass association is revoked, pair again explicitly.
 
-To obtain entry UUIDs, search using the URL stored in KeePass:
+To obtain entry UUIDs, search using the URL stored in KeePass or the entry's
+complete title (the maintained fork supports title searches without a URL):
 
 ```sh
 keepasshttp-cli find https://example.invalid/
+keepasshttp-cli find --title 'Gmail – msmtp'
 ```
 
-The result is a JSON array containing UUIDs, titles and usernames. To retrieve
+The result is a JSON array containing UUIDs, titles and usernames for every
+match, including duplicate titles. To retrieve
 one credential, specify its UUID from that result:
 
 ```sh

@@ -25,6 +25,7 @@ UUID_ONE = UUID(int=1).hex
 UUID_TWO = UUID(int=2).hex
 ASSOCIATION = Association("fake-pair", KEY, "fake-database")
 URL = "https://example.invalid/"
+TITLE = "Entry"
 PASSWORD = "  päss\nword  "
 
 
@@ -65,7 +66,11 @@ class FakeKeePass:
             response["Hmac"] = encode(
                 hmac.digest(key, decode(NONCE) + decode(response["Verifier"]), "sha256")
             )
-        if request["RequestType"] in ("get-logins", "get-login-by-uuid"):
+        if request["RequestType"] in (
+            "get-logins",
+            "get-login-by-uuid",
+            "get-logins-by-names",
+        ):
             entries = self.entries
             if request["RequestType"] == "get-login-by-uuid":
                 if "Url" in request:
@@ -74,10 +79,15 @@ class FakeKeePass:
                 entries = [
                     (uuid, password) for uuid, password in entries if uuid == target
                 ]
+            elif request["RequestType"] == "get-logins-by-names":
+                if "Url" in request or "Uuid" in request:
+                    raise AssertionError("Unexpected URL or UUID on title search")
+                titles = [request_cipher.decrypt(name) for name in request["Names"]]
+                entries = entries if TITLE in titles else []
             response["Entries"] = [
                 {
                     "Uuid": cipher.encrypt(uuid),
-                    "Name": cipher.encrypt("Entry"),
+                    "Name": cipher.encrypt(TITLE),
                     "Login": cipher.encrypt("user"),
                     "Password": cipher.encrypt(password),
                 }
@@ -179,6 +189,33 @@ class ProtocolTests(unittest.TestCase):
         matches = self.client.find(ASSOCIATION, URL)
         self.assertEqual(len(matches), 2)
         self.assertEqual(set(matches[0]), {"uuid", "title", "username"})
+
+    def test_find_by_title_returns_all_matching_metadata(self):
+        matches = self.client.find(ASSOCIATION, title=TITLE)
+        self.assertEqual(
+            matches,
+            [
+                {"uuid": UUID_ONE, "title": TITLE, "username": "user"},
+                {"uuid": UUID_TWO, "title": TITLE, "username": "user"},
+            ],
+        )
+        request = self.peer.last_request
+        self.assertEqual(request["RequestType"], "get-logins-by-names")
+        self.assertNotEqual(request["Names"], [TITLE])
+        self.assertIn("Hmac", request)
+        self.assertEqual(self.client.find(ASSOCIATION, title="Absent entry"), [])
+
+    def test_title_search_rejects_invalid_scope_and_missing_hmac(self):
+        for title in ("", "   "):
+            with self.assertRaises(ClientError):
+                self.client.find(ASSOCIATION, title=title)
+        with self.assertRaises(ClientError):
+            self.client.find(ASSOCIATION, URL, title=TITLE)
+        with self.assertRaises(ClientError):
+            self.client.find(ASSOCIATION)
+        peer = FakeKeePass(legacy=True)
+        with self.assertRaisesRegex(ClientError, "no HMAC"):
+            KeePassClient(peer).find(ASSOCIATION, title=TITLE)
 
     def test_missing_and_duplicate_uuid(self):
         with self.assertRaises(SelectionError):
